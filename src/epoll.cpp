@@ -76,6 +76,23 @@ static void handle_read(int epoll_fd, ClientSession* s)
     }
 }
 
+// TLS Handshake Handler (HTTPS 연결만)
+static void handle_handshake(int epoll_fd, ClientSession* s)
+{
+    s->last_active = time(NULL);
+
+    IoStatus st = conn_handshake(s);
+    if (st == IO_WANT_READ)  { set_events(epoll_fd, s, EPOLLIN);  return; }
+    if (st == IO_WANT_WRITE) { set_events(epoll_fd, s, EPOLLOUT); return; }
+    if (st != IO_OK)         { close_session(epoll_fd, s);        return; }
+
+    // 핸드셰이크 완료 -> 이후는 평문 HTTP 와 똑같이 처리
+    s->state = STATE_READING_HEADER;
+    // 클라이언트가 핸드셰이크 마지막 메시지와 함께 HTTP 요청을 이미 보냈을 수 있음.
+    // 그 데이터는 이미 소켓에서 읽혀 OpenSSL 안에 있을 수 있어서 epoll 이 다시 안 깨움 -> 바로 읽기
+    handle_read(epoll_fd, s);
+}
+
 // Non-blocking Write Handler
 static void handle_write(int epoll_fd, ClientSession* s)
 {
@@ -152,8 +169,8 @@ static void handle_write(int epoll_fd, ClientSession* s)
     try_process(epoll_fd, s); // 이미 받아둔 다음 요청이 있으면 바로 처리
 }
 
-// 대기 중인 접속을 모두 accept
-static void accept_all(int epoll_fd, int listen_fd)
+// 대기 중인 접속을 모두 accept (tls=true 면 HTTPS 연결로 세팅)
+static void accept_all(int epoll_fd, int listen_fd, bool tls)
 {
     // EAGAIN이 뜰 때까지 반복하여 대기 중인 모든 접속 요청 처리
     while (1) {
@@ -177,6 +194,15 @@ static void accept_all(int epoll_fd, int listen_fd)
             continue;
         }
 
+        if (tls) {
+            if (!conn_tls_attach(s)) {
+                // epoll 등록 전이라 close_session 의 EPOLL_CTL_DEL 은 실패해도 무해
+                close_session(epoll_fd, s);
+                continue;
+            }
+            s->state = STATE_HANDSHAKE;  // 첫 이벤트는 ClientHello 수신
+        }
+
         struct epoll_event ev;
         ev.events = EPOLLIN | EPOLLET | EPOLLRDHUP;
         ev.data.ptr = s;
@@ -188,7 +214,7 @@ static void accept_all(int epoll_fd, int listen_fd)
 }
 
 // Event Loop
-void run_event_loop(int epoll_fd, int listen_fd)
+void run_event_loop(int epoll_fd, int listen_fd, int tls_listen_fd)
 {
     signal(SIGPIPE, SIG_IGN);
     struct epoll_event events[MAX_EVENTS];
@@ -201,7 +227,10 @@ void run_event_loop(int epoll_fd, int listen_fd)
         {
             // Listen socket: 새 연결
             if (events[i].data.fd == listen_fd) {
-                accept_all(epoll_fd, listen_fd);
+                accept_all(epoll_fd, listen_fd, false);
+            }
+            else if (tls_listen_fd >= 0 && events[i].data.fd == tls_listen_fd) {
+                accept_all(epoll_fd, tls_listen_fd, true);
             }
             // 클라이언트 입출력 처리
             else {
@@ -213,8 +242,9 @@ void run_event_loop(int epoll_fd, int listen_fd)
                 }
 
                 // 이벤트 종류가 아니라 세션 상태로 분기:
-                // (다음 단계의 TLS 는 읽기 상태에서 EPOLLOUT 을, 쓰기 상태에서 EPOLLIN 을 기다릴 수 있음)
+                // TLS 는 읽기 상태에서 EPOLLOUT 을, 쓰기 상태에서 EPOLLIN 을 기다릴 수 있음
                 switch (s->state) {
+                    case STATE_HANDSHAKE:      handle_handshake(epoll_fd, s); break;
                     case STATE_READING_HEADER: handle_read(epoll_fd, s);      break;
                     case STATE_WRITING:        handle_write(epoll_fd, s);     break;
                     default: break;

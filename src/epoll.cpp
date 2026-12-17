@@ -167,6 +167,10 @@ static void handle_write(int epoll_fd, ClientSession* s)
     set_events(epoll_fd, s, EPOLLIN);
 
     try_process(epoll_fd, s); // 이미 받아둔 다음 요청이 있으면 바로 처리
+
+    // TLS: 다음 요청이 OpenSSL 내부 버퍼에 남아 있으면 소켓은 비어 있어서 epoll 이 안 깨움
+    if (s->ssl && s->state == STATE_READING_HEADER)
+        handle_read(epoll_fd, s);
 }
 
 // 대기 중인 접속을 모두 accept (tls=true 면 HTTPS 연결로 세팅)

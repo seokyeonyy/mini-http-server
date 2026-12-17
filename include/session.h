@@ -6,6 +6,7 @@
 #include <sys/types.h>
 
 enum ConnState {
+    STATE_HANDSHAKE,      // TLS 핸드셰이크 진행 중 (HTTPS 연결만)
     STATE_READING_HEADER,
     STATE_READING_BODY,
     STATE_PROCESSING,
@@ -14,8 +15,11 @@ enum ConnState {
 };
 
 struct CacheEntry;
+struct ssl_st;  // OpenSSL 의 SSL 타입 (헤더 전체를 include 하지 않으려고 전방 선언)
+
 struct ClientSession {
     int fd;
+    struct ssl_st* ssl;  // NULL 이면 평문 HTTP, 아니면 HTTPS
     ConnState state;
 
     char read_buf[8192];

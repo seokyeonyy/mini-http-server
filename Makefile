@@ -7,7 +7,8 @@ SRCS = src/main.cpp \
        src/http_Parsing.cpp \
        src/session.cpp \
        src/session_pool.cpp \
-	   src/file_cache.cpp
+       src/file_cache.cpp \
+       src/tls_io.cpp
 
 HEADERS = $(wildcard include/*.h)
 

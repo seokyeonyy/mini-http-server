@@ -85,22 +85,25 @@ static void handle_write(int epoll_fd, ClientSession* s)
     {
         // [1단계] write_buf 에 있는 것 전송
         //   - 처음엔 헤더(또는 짧은 에러 응답 전체)
+        //   - TLS 면 이후 파일 본문 조각도 여기 담겨서 전송됨
         while (s->write_pos < s->write_len)
         {
-            int flags = (s->file_remain > 0) ? MSG_MORE : 0;
+            int flags = (!s->ssl && s->file_remain > 0) ? MSG_MORE : 0;
             size_t bytes = 0;
             IoStatus st = conn_write(s, s->write_buf + s->write_pos,
                                      s->write_len - s->write_pos, flags, &bytes);
 
             if (st == IO_WANT_WRITE) { set_events(epoll_fd, s, EPOLLOUT); return; } // 송신 버퍼 가득 참
+            if (st == IO_WANT_READ)  { set_events(epoll_fd, s, EPOLLIN);  return; } // TLS 가 읽기를 요구
             if (st != IO_OK)         { close_session(epoll_fd, s);        return; }
             s->write_pos += bytes;
         }
 
         if (s->file_remain == 0) break; // 보낼 본문 없음 -> 전송 완료
 
+        if (!s->ssl)
         {
-            // [2단계] 파일 본문을 sendfile로 전송 (커널 안에서 복사, zero-copy)
+            // [2단계-평문] 파일 본문을 sendfile로 전송 (커널 안에서 복사, zero-copy)
             while(s->file_remain>0)
             {
                 ssize_t sent=sendfile(s->fd, s->file_fd, &s->file_off, s->file_remain);
@@ -122,6 +125,18 @@ static void handle_write(int epoll_fd, ClientSession* s)
             break;
         }
 
+        // [2단계-TLS] sendfile 은 암호화를 못 하므로 (kTLS 없이는)
+        //  파일 조각을 write_buf 로 읽어온 뒤 1단계 루프에서 SSL_write 로 보냄.
+        //  write_buf 를 다 보내기 전엔 다시 채우지 않음 -> WANT_WRITE 재시도 시 같은 데이터 보장
+        size_t chunk = s->file_remain < sizeof(s->write_buf) ? s->file_remain : sizeof(s->write_buf);
+        ssize_t n = pread(s->file_fd, s->write_buf, chunk, s->file_off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close_session(epoll_fd, s); return; } // 읽기 실패 또는 파일이 잘림
+
+        s->write_pos = 0;
+        s->write_len = n;
+        s->file_off += n;
+        s->file_remain -= n;
     }
 
     //[전송 완료] keep-alive

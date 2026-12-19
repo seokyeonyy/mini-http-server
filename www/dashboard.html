@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini-http-server dashboard</title>
+<!--
+  /stat 실시간 대시보드
+  - 같은 서버의 /stat 을 1초마다 fetch 해서 누적 카운터의 차이로 초당 값을 계산
+  - 외부 라이브러리 없이 SVG 로 직접 그림 (오프라인에서도 동작)
+  - 열기: http://localhost:8080/dashboard.html 또는 https://localhost:8443/dashboard.html
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f4;
+    --surface-1: #ffffff;
+    --border: #e4e4e0;
+    --grid: #ececea;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --series-1: #257de0;   /* HTTP  */
+    --series-2: #f47230;   /* HTTPS */
+    --good: #0a8a2a;
+    --critical: #d43030;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2c2c2c;
+      --grid: #262626;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --good: #3cc35c;
+      --critical: #f06060;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px;
+    background: var(--surface-0); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Noto Sans KR", sans-serif;
+  }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  .status { font-size: 13px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+  .status.ok .dot { background: var(--good); }
+  .status.err .dot { background: var(--critical); }
+  .status.err { color: var(--critical); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+  .tile { padding: 14px 16px; }
+  .tile .label { font-size: 12px; color: var(--text-secondary); }
+  .tile .value { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .tile .sub { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card { padding: 14px 16px 10px; position: relative; }
+  .card h2 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+  .card .hint { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+  .legend span::before {
+    content: ""; display: inline-block; width: 12px; height: 2px; vertical-align: middle;
+    margin-right: 5px; background: var(--c); border-radius: 1px;
+  }
+  svg { display: block; width: 100%; height: 190px; overflow: visible; }
+  .axis text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .gridline { stroke: var(--grid); stroke-width: 1; }
+  .baseline { stroke: var(--border); stroke-width: 1; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .endlabel { font-size: 11px; fill: var(--text-primary); font-variant-numeric: tabular-nums; }
+  .crosshair { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 3 3; }
+  .tip {
+    position: absolute; pointer-events: none; display: none; z-index: 2;
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .tip .k { color: var(--text-secondary); }
+  .tip .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: baseline; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); font-size: 13px; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+  .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; }
+  pre { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>mini-http-server</h1>
+  <div class="status" id="status"><span class="dot"></span><span id="status-text">연결 중...</span></div>
+  <div class="status" id="uptime"></div>
+</header>
+
+<section class="tiles">
+  <div class="tile"><div class="label">초당 요청 (HTTP + HTTPS)</div><div class="value" id="t-rps">-</div><div class="sub" id="t-rps-sub"></div></div>
+  <div class="tile"><div class="label">현재 연결</div><div class="value" id="t-conn">-</div><div class="sub" id="t-conn-sub"></div></div>
+  <div class="tile"><div class="label">TLS 핸드셰이크 평균</div><div class="value" id="t-hs">-</div><div class="sub" id="t-hs-sub"></div></div>
+  <div class="tile"><div class="label">세션 풀 사용</div><div class="value" id="t-pool">-</div><div class="sub" id="t-pool-sub"></div></div>
+  <div class="tile"><div class="label">초당 전송량</div><div class="value" id="t-bw">-</div><div class="sub" id="t-bw-sub"></div></div>
+</section>
+
+<section class="charts">
+  <div class="card" id="c-rps">
+    <h2>초당 요청 수</h2>
+    <div class="hint">최근 60초, 1초 간격</div>
+    <div class="legend"><span style="--c: var(--series-1)">HTTP</span><span style="--c: var(--series-2)">HTTPS</span></div>
+    <svg></svg><div class="tip"></div>
+  </div>
+  <div class="card" id="c-conn">
+    <h2>현재 연결 수</h2>
+    <div class="hint">최근 60초</div>
+    <div class="legend"><span style="--c: var(--series-1)">HTTP</span><span style="--c: var(--series-2)">HTTPS</span></div>
+    <svg></svg><div class="tip"></div>
+  </div>
+  <div class="card" id="c-hs">
+    <h2>초당 TLS 핸드셰이크 (성공)</h2>
+    <div class="hint">새 HTTPS 연결이 맺어지는 속도. keep-alive 면 낮게 유지됨</div>
+    <svg></svg><div class="tip"></div>
+  </div>
+  <div class="card" id="c-bw">
+    <h2>초당 전송량 (MB/s)</h2>
+    <div class="hint">응답 헤더 + 본문, 암호화 전 기준</div>
+    <div class="legend"><span style="--c: var(--series-1)">HTTP</span><span style="--c: var(--series-2)">HTTPS</span></div>
+    <svg></svg><div class="tip"></div>
+  </div>
+</section>
+
+<section class="tables">
+  <div class="card">
+    <h2>TLS</h2>
+    <table><tbody id="tb-tls"></tbody></table>
+  </div>
+  <div class="card">
+    <h2>응답 상태 (누적)</h2>
+    <table><tbody id="tb-status"></tbody></table>
+  </div>
+  <div class="card">
+    <h2>연결 (누적)</h2>
+    <table><tbody id="tb-conn"></tbody></table>
+  </div>
+</section>
+
+<details>
+  <summary>원본 /stat JSON</summary>
+  <pre id="raw"></pre>
+</details>
+
+<script>
+"use strict";
+
+const WINDOW = 60;          // 그래프에 보여줄 초 수
+const INTERVAL_MS = 1000;   // 폴링 간격
+
+// 시간에 따른 값 기록 (그래프용)
+const hist = { t: [], rpsHttp: [], rpsHttps: [], connHttp: [], connHttps: [], hs: [], bwHttp: [], bwHttps: [] };
+let prev = null;            // 직전 /stat 응답 (누적값 차이로 초당 값 계산)
+const hover = {};           // 카드별 마우스 x 좌표 (없으면 null)
+const redraw = {};          // 카드별 툴팁 다시 그리기 함수
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n, d = 0) => Number(n).toLocaleString("ko-KR", { maximumFractionDigits: d, minimumFractionDigits: d });
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function push(key, v) {
+  hist[key].push(v);
+  if (hist[key].length > WINDOW) hist[key].shift();
+}
+
+// 눈금 간격을 보기 좋은 수(1, 2, 2.5, 3, 4, 5, 6, 8 x 10^n)로 올림 -> 4칸이 최댓값을 덮도록
+function niceStep(maxV) {
+  const raw = maxV > 0 ? maxV / 4 : 0.25;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= raw) return m * p;
+  return 10 * p;
+}
+const stepDigits = (step) => step >= 1 ? 0 : (Number.isInteger(Math.round(step * 1e6) / 1e5) ? 1 : 2);
+
+// SVG 선 그래프: series = [{ name, key, color, digits }]
+function drawLine(cardId, series, unit) {
+  const card = $(cardId);
+  const svg = card.querySelector("svg");
+  const tip = card.querySelector(".tip");
+  const W = svg.clientWidth || 600, H = svg.clientHeight || 190;
+  const L = 44, R = 58, T = 8, B = 22;           // 오른쪽 여백은 끝 값 라벨용
+  const pw = W - L - R, ph = H - T - B;
+  const n = hist.t.length;
+
+  let maxV = 0;
+  for (const s of series) for (const v of hist[s.key]) maxV = Math.max(maxV, v);
+  const step = niceStep(maxV * 1.05);
+  const yMax = step * 4;
+  const tickDigits = stepDigits(step);
+  const x = (i) => L + (n <= 1 ? pw : (i + (WINDOW - n)) * pw / (WINDOW - 1));
+  const y = (v) => T + ph - (v / yMax) * ph;
+
+  let out = "";
+  // 가로 눈금선 + y 축 값 (4칸)
+  for (let k = 0; k <= 4; k++) {
+    const v = yMax * k / 4, yy = y(v);
+    out += `<line class="${k === 0 ? "baseline" : "gridline"}" x1="${L}" x2="${L + pw}" y1="${yy}" y2="${yy}"/>`;
+    out += `<g class="axis"><text x="${L - 8}" y="${yy + 4}" text-anchor="end">${fmt(v, tickDigits)}</text></g>`;
+  }
+  // x 축: 60초 전 / 30초 전 / 지금
+  out += `<g class="axis">
+    <text x="${L}" y="${H - 4}" text-anchor="start">-${WINDOW}s</text>
+    <text x="${L + pw / 2}" y="${H - 4}" text-anchor="middle">-${WINDOW / 2}s</text>
+    <text x="${L + pw}" y="${H - 4}" text-anchor="end">지금</text></g>`;
+
+  // 선 + 끝 값 라벨 (색은 선에만, 글자는 본문 색)
+  const ends = [];
+  for (const s of series) {
+    const d = hist[s.key];
+    if (d.length === 0) continue;
+    const pts = d.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    out += `<polyline class="line" stroke="${css(s.color)}" points="${pts}"/>`;
+    ends.push({ y: y(d[d.length - 1]), text: (series.length > 1 ? s.name + " " : "") + fmt(d[d.length - 1], s.digits || 0) });
+  }
+  // 끝 라벨이 겹치지 않게 최소 간격 12px 로 벌림
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 12) ends[i].y = ends[i - 1].y + 12;
+  for (const e of ends) out += `<text class="endlabel" x="${L + pw + 6}" y="${e.y + 4}">${e.text}</text>`;
+
+  out += `<line class="crosshair" x1="0" x2="0" y1="${T}" y2="${T + ph}" style="display:none"/>`;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = out;
+
+  // 호버: 1초마다 다시 그려도 툴팁이 유지되도록 마우스 위치를 기억해 두고 매번 다시 표시
+  const cross = svg.querySelector(".crosshair");
+  const showTip = () => {
+    const mx = hover[cardId];
+    if (mx == null || n === 0 || mx < L || mx > L + pw) {
+      tip.style.display = "none"; cross.style.display = "none"; return;
+    }
+    let i = Math.round((mx - L) * (WINDOW - 1) / pw) - (WINDOW - n);
+    i = Math.max(0, Math.min(n - 1, i));
+    const cx = x(i);
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.style.display = "";
+    const ago = n - 1 - i;
+    let html = `<div class="k">${ago === 0 ? "지금" : ago + "초 전"}</div>`;
+    for (const s of series) {
+      html += `<div><span class="sw" style="background:${css(s.color)}"></span>${s.name}: <b>${fmt(hist[s.key][i], s.digits || 0)}</b> ${unit}</div>`;
+    }
+    tip.innerHTML = html;
+    tip.style.display = "block";
+    // 카드 기준 좌표 (SVG 요소에는 offsetLeft/offsetTop 이 없어서 getBoundingClientRect 로 계산)
+    const sr = svg.getBoundingClientRect(), cr = card.getBoundingClientRect();
+    const sx = sr.left - cr.left + cx * (sr.width / W);
+    tip.style.left = (sx + 12 + tip.offsetWidth > cr.width ? sx - tip.offsetWidth - 12 : sx + 12) + "px";
+    tip.style.top = (sr.top - cr.top + 10) + "px";
+  };
+  if (!svg.dataset.bound) {             // svg 요소는 그대로라서 리스너는 한 번만 등록
+    svg.dataset.bound = "1";
+    svg.addEventListener("mousemove", (ev) => {
+      hover[cardId] = (ev.clientX - svg.getBoundingClientRect().left) * (W / svg.clientWidth);
+      redraw[cardId]();
+    });
+    svg.addEventListener("mouseleave", () => { hover[cardId] = null; redraw[cardId](); });
+  }
+  redraw[cardId] = showTip;
+  showTip();
+}
+
+function rows(tbodyId, list) {
+  $(tbodyId).innerHTML = list.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+}
+
+function render(s) {
+  const c = s.connections, tls = s.tls, rq = s.requests, b = s.bytes_sent, pool = s.session_pool;
+
+  // 초당 값: 직전 응답과의 누적값 차이 / 경과 시간
+  if (prev && s.uptime_sec > prev.uptime_sec) {
+    const dt = s.uptime_sec - prev.uptime_sec;
+    const rate = (a, p) => Math.max(0, (a - p) / dt);
+    push("t", s.uptime_sec);
+    push("rpsHttp",  rate(rq.http, prev.requests.http));
+    push("rpsHttps", rate(rq.https, prev.requests.https));
+    push("connHttp",  c.active_http);
+    push("connHttps", c.active_https);
+    push("hs", rate(tls.handshake_ok, prev.tls.handshake_ok));
+    push("bwHttp",  rate(b.http,  prev.bytes_sent.http)  / 1e6);
+    push("bwHttps", rate(b.https, prev.bytes_sent.https) / 1e6);
+  } else if (prev && s.uptime_sec < prev.uptime_sec) {
+    for (const k in hist) hist[k] = [];   // 서버가 재시작됨 -> 기록 초기화
+  }
+  prev = s;
+
+  const last = (k) => hist[k].length ? hist[k][hist[k].length - 1] : 0;
+  const rpsH = last("rpsHttp"), rpsS = last("rpsHttps");
+  $("t-rps").textContent = fmt(rpsH + rpsS);
+  $("t-rps-sub").textContent = `HTTP ${fmt(rpsH)} · HTTPS ${fmt(rpsS)}`;
+  $("t-conn").textContent = fmt(c.active_http + c.active_https);
+  $("t-conn-sub").textContent = `HTTP ${fmt(c.active_http)} · HTTPS ${fmt(c.active_https)} (핸드셰이크 중 ${fmt(c.handshaking)})`;
+  $("t-hs").textContent = tls.handshake_ok ? fmt(tls.handshake_avg_ms, 2) + " ms" : "-";
+  $("t-hs-sub").textContent = `최대 ${fmt(tls.handshake_max_ms, 2)} ms · 실패 ${fmt(tls.handshake_fail)}`;
+  const cap = pool.in_use + pool.available;
+  $("t-pool").textContent = `${fmt(pool.in_use)} / ${fmt(cap)}`;
+  $("t-pool-sub").textContent = `남은 세션 ${fmt(pool.available)} · 파일 캐시 ${fmt(s.file_cache.entries)}개`;
+  const bwH = last("bwHttp"), bwS = last("bwHttps");
+  $("t-bw").textContent = fmt(bwH + bwS, 1) + " MB/s";
+  $("t-bw-sub").textContent = `HTTP ${fmt(bwH, 1)} · HTTPS ${fmt(bwS, 1)} MB/s`;
+
+  drawLine("c-rps",  [{ name: "HTTP", key: "rpsHttp", color: "--series-1" }, { name: "HTTPS", key: "rpsHttps", color: "--series-2" }], "req/s");
+  drawLine("c-conn", [{ name: "HTTP", key: "connHttp", color: "--series-1" }, { name: "HTTPS", key: "connHttps", color: "--series-2" }], "개");
+  drawLine("c-hs",   [{ name: "핸드셰이크", key: "hs", color: "--series-2" }], "/s");
+  drawLine("c-bw",   [{ name: "HTTP", key: "bwHttp", color: "--series-1", digits: 1 }, { name: "HTTPS", key: "bwHttps", color: "--series-2", digits: 1 }], "MB/s");
+
+  rows("tb-tls", [
+    ["핸드셰이크 성공", fmt(tls.handshake_ok)],
+    ["핸드셰이크 실패", fmt(tls.handshake_fail)],
+    ["평균 / 최대 시간", `${fmt(tls.handshake_avg_ms, 2)} / ${fmt(tls.handshake_max_ms, 2)} ms`],
+    ["TLS 1.3", fmt(tls.tls1_3)],
+    ["TLS 1.2", fmt(tls.tls1_2)],
+  ]);
+  rows("tb-status", [
+    ["HTTP 요청", fmt(rq.http)],
+    ["HTTPS 요청", fmt(rq.https)],
+    ["2xx", fmt(rq.status_2xx)],
+    ["4xx", fmt(rq.status_4xx)],
+    ["5xx", fmt(rq.status_5xx)],
+  ]);
+  rows("tb-conn", [
+    ["HTTP 연결", fmt(c.total_http)],
+    ["HTTPS 연결", fmt(c.total_https)],
+    ["풀 부족으로 거절", fmt(c.rejected_pool_full)],
+    ["타임아웃", fmt(c.timeouts)],
+  ]);
+  $("raw").textContent = JSON.stringify(s, null, 2);
+
+  const up = Math.floor(s.uptime_sec);
+  $("uptime").textContent = `가동 ${Math.floor(up / 3600)}h ${Math.floor(up / 60) % 60}m ${up % 60}s`;
+}
+
+async function poll() {
+  const st = $("status");
+  try {
+    const res = await fetch("/stat", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    render(await res.json());
+    st.className = "status ok";
+    $("status-text").textContent = location.protocol === "https:" ? "연결됨 (HTTPS)" : "연결됨 (HTTP)";
+  } catch (e) {
+    st.className = "status err";
+    $("status-text").textContent = "서버 응답 없음: " + e.message;
+  }
+}
+
+poll();
+setInterval(poll, INTERVAL_MS);
+window.addEventListener("resize", () => prev && render(prev));
+</script>
+</body>
+</html>

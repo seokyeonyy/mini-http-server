@@ -1,5 +1,6 @@
 #include "file_cache.h"
 #include "http_parser.h"
+#include "stats.h"
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -23,6 +24,25 @@ static void build_simple_response(ClientSession* s, int code, const char* msg)
     s->write_pos=0;
     s->state = STATE_WRITING;
 
+}
+
+// GET /stat: 서버 통계를 JSON 으로 응답 (파일 캐시를 거치지 않음)
+static void build_stats_response(ClientSession* s)
+{
+    char body[4096];
+    int body_len = stats_to_json(body, sizeof(body));
+
+    s->write_len=snprintf(s->write_buf, sizeof(s->write_buf),
+      "HTTP/1.1 200 OK\r\n"
+      "Content-Length: %d\r\n"
+      "Content-Type: application/json\r\n"
+      "Cache-Control: no-store\r\n"          // 매번 최신 값을 받도록
+      "Access-Control-Allow-Origin: *\r\n"   // 다른 포트의 대시보드 페이지에서도 fetch 가능
+      "Connection: %s\r\n\r\n%s",
+      body_len, s->keep_alive ? "keep-alive" : "close", body);
+
+    s->write_pos=0;
+    s->state = STATE_WRITING;
 }
 
 //버전과 Connection 헤더를 보고 keep-alive 여부 결정하는 함수
@@ -73,6 +93,13 @@ void handle_request(ClientSession* s)
         return;
     }
     
+
+    // 통계 엔드포인트
+    if(strcmp(s->path, "/stat")==0)
+    {
+        build_stats_response(s);
+        return;
+    }
 
     char file_path[512];
     if (strcmp(s->path, "/") == 0)

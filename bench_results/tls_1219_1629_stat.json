@@ -1,0 +1,38 @@
+{
+  "uptime_sec": 242.9,
+  "connections": {
+    "active_http": 1,
+    "active_https": 0,
+    "handshaking": 0,
+    "total_http": 836766,
+    "total_https": 65574,
+    "rejected_pool_full": 0,
+    "timeouts": 0
+  },
+  "tls": {
+    "handshake_ok": 65478,
+    "handshake_fail": 96,
+    "handshake_avg_ms": 31.036,
+    "handshake_max_ms": 952.915,
+    "tls1_3": 65478,
+    "tls1_2": 0
+  },
+  "requests": {
+    "http": 6502622,
+    "https": 478627,
+    "status_2xx": 6981249,
+    "status_4xx": 0,
+    "status_5xx": 0
+  },
+  "bytes_sent": {
+    "http": 109912514471,
+    "https": 23061575290
+  },
+  "session_pool": {
+    "in_use": 1,
+    "available": 1023
+  },
+  "file_cache": {
+    "entries": 2
+  }
+}

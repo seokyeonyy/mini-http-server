@@ -1,0 +1,9 @@
+scenario,proto,conns,round,rps,lat_avg_ms,lat_p99_ms,transfer_per_sec,errors
+small_ka,http,100,1,104634.18,1.010,4.860,11.27MB,0
+small_ka,https,100,1,2291.75,42.390,94.810,255.58KB,0
+small_ka_hi,http,500,1,97524.16,5.030,7.930,10.51MB,0
+small_ka_hi,https,500,1,9401.20,58.110,420.580,1.03MB,0
+big_ka,http,50,1,4984.08,5.550,11.650,4.87GB,0
+big_ka,https,50,1,1026.19,46.700,90.140,1.01GB,0
+small_new,http,50,1,28552.15,1.360,3.140,2.94MB,0
+small_new,https,50,1,2225.89,11.560,35.970,234.76KB,0

@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <sys/sendfile.h>
+#include <netinet/tcp.h>
 
 using std::cout;
 using std::endl;
@@ -31,6 +32,28 @@ static void set_events(int epoll_fd, ClientSession* s, uint32_t want)
     epoll_ctl(epoll_fd, EPOLL_CTL_MOD, s->fd, &ev);
 }
 
+// TLS: 헤더 뒤 빈 공간에 파일 본문 앞부분을 붙임
+//  헤더와 본문을 따로 SSL_write 하면 TLS 레코드(= TCP 세그먼트)가 2개로 나뉘고,
+//  Nagle 알고리즘이 두 번째 세그먼트를 첫 세그먼트의 ACK 가 올 때까지 붙잡는다.
+//  클라이언트는 delayed ACK 로 최대 40ms 늦게 ACK 하므로 요청마다 ~40ms 지연이 생김.
+//  (평문은 MSG_MORE + sendfile 로 이미 묶어서 보냄)
+//  요청당 한 번만 호출 -> WANT_WRITE 재시도 중에 버퍼 내용이 바뀌는 일은 없음
+static void tls_coalesce_body(ClientSession* s)
+{
+    if (!s->ssl || s->file_remain == 0) return;
+
+    size_t space = sizeof(s->write_buf) - s->write_len;
+    size_t want = s->file_remain < space ? s->file_remain : space;
+    if (want == 0) return;
+
+    ssize_t n = pread(s->file_fd, s->write_buf + s->write_len, want, s->file_off);
+    if (n <= 0) return;   // 실패하면 handle_write 의 pread 에서 다시 처리
+
+    s->write_len += n;
+    s->file_off += n;
+    s->file_remain -= n;
+}
+
 //read_buf에 완성된 요청이 있으면 처리하고 쓰기 모드로 전환
 static void try_process(int epoll_fd, ClientSession* s)
 {
@@ -39,6 +62,7 @@ static void try_process(int epoll_fd, ClientSession* s)
 
     handle_request(s);
     stats_record_response(s->write_buf, s->ssl != NULL);
+    tls_coalesce_body(s);
     set_events(epoll_fd, s, EPOLLOUT);
 }
 
@@ -224,6 +248,10 @@ static void accept_all(int epoll_fd, int listen_fd, bool tls)
                 continue;
             }
             s->state = STATE_HANDSHAKE;  // 첫 이벤트는 ClientHello 수신
+
+            // TLS 는 MSG_MORE 로 묶을 수 없어서 Nagle 지연을 끔 (큰 파일의 마지막 조각 등)
+            int one = 1;
+            setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
             s->hs_start_us = now_us();
             g_stats.conn_https++;
         } else {

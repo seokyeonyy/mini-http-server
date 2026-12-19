@@ -2,6 +2,7 @@
 #include "session_pool.h"
 #include "tls.h"
 #include "tls_io.h"
+#include "stats.h"
 
 #include <iostream>
 #include <cstdio>
@@ -77,6 +78,7 @@ int main() {
     }
 
     pool_init(); // 세션 풀 미리 확보
+    stats_init();
 
     cout << "Server listening on port " << HTTP_PORT << " (http)" << endl;
     if (tls_listen_fd >= 0)

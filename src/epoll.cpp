@@ -2,6 +2,7 @@
 #include "session.h"
 #include "http_parser.h"
 #include "tls_io.h"
+#include "stats.h"
 
 #include <iostream>
 #include <cstring>
@@ -37,6 +38,7 @@ static void try_process(int epoll_fd, ClientSession* s)
     if(strstr(s->read_buf, "\r\n\r\n")==NULL) return; // 아직 헤더 미완성
 
     handle_request(s);
+    stats_record_response(s->write_buf, s->ssl != NULL);
     set_events(epoll_fd, s, EPOLLOUT);
 }
 
@@ -84,7 +86,20 @@ static void handle_handshake(int epoll_fd, ClientSession* s)
     IoStatus st = conn_handshake(s);
     if (st == IO_WANT_READ)  { set_events(epoll_fd, s, EPOLLIN);  return; }
     if (st == IO_WANT_WRITE) { set_events(epoll_fd, s, EPOLLOUT); return; }
-    if (st != IO_OK)         { close_session(epoll_fd, s);        return; }
+    if (st != IO_OK) {
+        g_stats.hs_fail++;
+        close_session(epoll_fd, s);
+        return;
+    }
+
+    // 통계: 핸드셰이크 시간 (accept 부터 완료까지, 왕복 지연 포함)
+    uint64_t took = now_us() - s->hs_start_us;
+    g_stats.hs_ok++;
+    g_stats.hs_time_us_sum += took;
+    if (took > g_stats.hs_time_us_max) g_stats.hs_time_us_max = took;
+    int ver = conn_tls_version(s);
+    if (ver == 0x0304) g_stats.tls13++;
+    else if (ver == 0x0303) g_stats.tls12++;
 
     // 핸드셰이크 완료 -> 이후는 평문 HTTP 와 똑같이 처리
     s->state = STATE_READING_HEADER;
@@ -114,6 +129,8 @@ static void handle_write(int epoll_fd, ClientSession* s)
             if (st == IO_WANT_READ)  { set_events(epoll_fd, s, EPOLLIN);  return; } // TLS 가 읽기를 요구
             if (st != IO_OK)         { close_session(epoll_fd, s);        return; }
             s->write_pos += bytes;
+            if (s->ssl) g_stats.bytes_https += bytes;
+            else        g_stats.bytes_http  += bytes;
         }
 
         if (s->file_remain == 0) break; // 보낼 본문 없음 -> 전송 완료
@@ -138,6 +155,7 @@ static void handle_write(int epoll_fd, ClientSession* s)
                     return;
                 }
                 s->file_remain -= sent;
+                g_stats.bytes_http += sent;
             }
             break;
         }
@@ -194,6 +212,7 @@ static void accept_all(int epoll_fd, int listen_fd, bool tls)
         ClientSession* s = create_session(client_fd);
         if (!s) {
             // 풀이 가득 참: 받을 수 없는 연결은 바로 닫음
+            g_stats.rejected_pool_full++;
             close(client_fd);
             continue;
         }
@@ -205,6 +224,10 @@ static void accept_all(int epoll_fd, int listen_fd, bool tls)
                 continue;
             }
             s->state = STATE_HANDSHAKE;  // 첫 이벤트는 ClientHello 수신
+            s->hs_start_us = now_us();
+            g_stats.conn_https++;
+        } else {
+            g_stats.conn_http++;
         }
 
         struct epoll_event ev;
@@ -241,6 +264,7 @@ void run_event_loop(int epoll_fd, int listen_fd, int tls_listen_fd)
                 ClientSession* s = (ClientSession*)events[i].data.ptr;
 
                 if (events[i].events & (EPOLLERR | EPOLLHUP | EPOLLRDHUP)) {
+                    if (s->state == STATE_HANDSHAKE) g_stats.hs_fail++; // 핸드셰이크 도중 끊김
                     close_session(epoll_fd, s);
                     continue;
                 }
@@ -265,6 +289,8 @@ void run_event_loop(int epoll_fd, int listen_fd, int tls_listen_fd)
             if (current_time - s->last_active > TIMEOUT_LIMIT)
             {
                 cout << "Session timeout! FD: " << s->fd << endl;
+                g_stats.timeouts++;
+                if (s->state == STATE_HANDSHAKE) g_stats.hs_fail++; // 핸드셰이크 도중 멈춘 연결
                 close_session(epoll_fd, s);   // 이 안에서 g_sessions.erase 호출
                 it = g_sessions.begin();
             } else {

@@ -20,6 +20,7 @@ struct ssl_st;  // OpenSSL 의 SSL 타입 (헤더 전체를 include 하지 않�
 struct ClientSession {
     int fd;
     struct ssl_st* ssl;  // NULL 이면 평문 HTTP, 아니면 HTTPS
+    long long hs_start_us; // 핸드셰이크 시작 시각 (통계용)
     ConnState state;
 
     char read_buf[8192];

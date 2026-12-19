@@ -34,6 +34,9 @@ IoStatus conn_read(ClientSession* s, char* buf, size_t len, size_t* out);
 // flags 는 평문 send() 에만 적용 (MSG_MORE 등)
 IoStatus conn_write(ClientSession* s, const char* buf, size_t len, int flags, size_t* out);
 
+// 협상된 TLS 버전 (TLS1_3_VERSION=0x0304, TLS1_2_VERSION=0x0303). 평문이면 0
+int conn_tls_version(const ClientSession* s);
+
 // close_session 에서 호출: close_notify 전송 + SSL 해제
 void conn_tls_close(ClientSession* s);
 

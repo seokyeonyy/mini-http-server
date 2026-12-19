@@ -19,6 +19,7 @@ ClientSession* create_session(int fd) {
     // (버퍼 16KB 전체를 지우지 않고, 유효 범위를 나타내는 필드만 초기화)
     s->fd = fd;
     s->ssl = NULL; // HTTPS 연결이면 accept 직후 conn_tls_attach 가 채움
+    s->hs_start_us = 0;
     s->state = STATE_READING_HEADER; // 초기 상태: HTTP 헤더 읽기
     s->file_fd=-1;
     s->file_off=0;

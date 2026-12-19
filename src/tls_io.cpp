@@ -92,6 +92,11 @@ IoStatus conn_write(ClientSession* s, const char* buf, size_t len, int flags, si
     return map_ssl_error(s->ssl, r);
 }
 
+int conn_tls_version(const ClientSession* s)
+{
+    return s->ssl ? SSL_version(s->ssl) : 0;
+}
+
 void conn_tls_close(ClientSession* s)
 {
     if (!s->ssl) return;

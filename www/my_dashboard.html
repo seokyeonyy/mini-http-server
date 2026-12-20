@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="utf-8">
+<title>My dashboard</title>
+<style>
+    :root{
+        --bg: #f6f6f4;
+        --card: #ffffff;
+        --border: #e4e4e0;
+        --text: #191919;
+        --muted: #666666;
+        --http: #257de0;    /* HTTP = 파란색 */
+        --https: #f47230;   /* HTTPS = 주황색 */
+    }
+    body{
+        margin:0;
+        padding: 32px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, "Noto Sans KR", sans-serif;
+    }
+    header{display:flex; align-items:center; gap:12px; margin-bottom:8px;}
+    h1 { font-size: 22px; margin: 0; }
+    h2 { font-size: 14px; color: var(--muted); font-weight: 500; margin: 24px 0 8px; }
+    .badge { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 99px; padding: 2px 10px; }
+
+    /* 카드를 화면 너비에 맞춰 자동으로 줄 바꿈 */
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+
+    .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px 18px;
+    }
+    .label { font-size: 13px; color: var(--muted); }
+    .value {
+        font-size: 32px;
+        font-weight: 700;
+        margin-top: 4px;
+        font-variant-numeric: tabular-nums;   /* 숫자 폭을 고정 -> 값이 바뀔 때 흔들리지 않음 */
+    }
+    .unit { font-size: 16px; font-weight: 400; color: var(--muted); }
+
+    /* HTTP/HTTPS 숫자 왼쪽에 색 막대 */
+    .value.http  { border-left: 4px solid var(--http);  padding-left: 10px; }
+    .value.https { border-left: 4px solid var(--https); padding-left: 10px; }
+</style>
+</head>
+
+<body>
+    <header>
+        <h1>mini-http-server</h1>
+    </header>
+
+    <h2>트래픽</h2>
+    <section class="grid">
+        <div class="card">
+            <div class="label">초당 HTTP 요청</div>
+            <div class="value http" id="http-rps">-</div>
+        </div>
+        <div class="card">
+            <div class="label">초당 HTTPS 요청</div>
+            <div class="value https" id="https-rps">-</div>
+        </div>
+        <div class="card">
+            <div class="label">HTTPS 요청 누적</div>
+            <div class="value" id="https-total">-</div>
+        </div>
+    </section>
+
+    <h2>TLS</h2>
+    <section class="grid">
+        <div class="card">
+            <div class="label">초당 핸드셰이크</div>
+            <div class="value https" id="handshake">-</div>
+        </div>
+        <div class="card">
+            <div class="label">핸드셰이크 실패 (누적)</div>
+            <div class="value" id="handshake-fail">-</div>
+        </div>
+        <div class="card">
+            <div class="label">현재 HTTPS 연결</div>
+            <div class="value" id="active-https">-</div>
+        </div>
+    </section>
+
+    <h2>서버 자원</h2>
+    <section class="grid">
+        <div class="card">
+            <div class="label">세션 풀 사용</div>
+            <div class="value"><span id="pool">-</span><span class="unit"> / 1024</span></div>
+        </div>
+        <div class="card">
+            <div class="label">파일 캐시 항목</div>
+            <div class="value" id="file-cache">-</div>
+        </div>
+    </section>
+
+    
+    <script>
+        let prev=null; //직전 응답(처음엔 비어 있음)
+        async function poll(){
+            const res=await fetch("/stat", {cache:"no-store"});
+            const s=await res.json(); // 1.이번에 받은 JSON
+            
+            document.getElementById("https-total").textContent=s.requests.https;
+            document.getElementById("active-https").textContent=s.connections.active_https;
+            document.getElementById("pool").textContent=s.session_pool.in_use;
+            document.getElementById("handshake-fail").textContent=s.tls.handshake_fail;
+            document.getElementById("file-cache").textContent=s.file_cache.entries;
+
+            //누적 값의 차이/경과 시간=초당 값
+            if(prev){  // 2.직전 것과 비교
+                const dt=s.uptime_sec-prev.uptime_sec;
+
+                const httpRps=(s.requests.http-prev.requests.http)/dt;
+                document.getElementById("http-rps").textContent=Math.round(httpRps).toLocaleString();
+
+                const httpsRps=(s.requests.https-prev.requests.https)/dt;
+                document.getElementById("https-rps").textContent=Math.round(httpsRps).toLocaleString();
+
+                const hs=(s.tls.handshake_ok-prev.tls.handshake_ok)/dt;
+                document.getElementById("handshake").textContent=Math.round(hs).toLocaleString();
+            
+            }
+            prev=s; //이번 응답 전체를 prev에 넣어둠
+            
+        }
+        poll();
+        setInterval(poll, 1000);
+        </script>
+    </body>
+</html>

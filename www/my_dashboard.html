@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="utf-8">
+<title>My dashboard</title>
+<style>
+    :root{
+        --bg: #f6f6f4;
+        --card: #ffffff;
+        --border: #e4e4e0;
+        --text: #191919;
+        --muted: #666666;
+        --http: #257de0;    /* HTTP = 파란색 */
+        --https: #f47230;   /* HTTPS = 주황색 */
+    }
+    body{
+        margin:0;
+        padding: 32px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, "Noto Sans KR", sans-serif;
+    }
+    header{display:flex; align-items:center; gap:12px; margin-bottom:8px;}
+    h1 { font-size: 22px; margin: 0; }
+    h2 { font-size: 14px; color: var(--muted); font-weight: 500; margin: 24px 0 8px; }
+    .badge { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 99px; padding: 2px 10px; }
+
+    /* 카드를 화면 너비에 맞춰 자동으로 줄 바꿈 */
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+
+    .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px 18px;
+    }
+    .label { font-size: 13px; color: var(--muted); }
+    .value {
+        font-size: 32px;
+        font-weight: 700;
+        margin-top: 4px;
+        font-variant-numeric: tabular-nums;   /* 숫자 폭을 고정 -> 값이 바뀔 때 흔들리지 않음 */
+    }
+    .unit { font-size: 16px; font-weight: 400; color: var(--muted); }
+
+    /* HTTP/HTTPS 숫자 왼쪽에 색 막대 */
+    .value.http  { border-left: 4px solid var(--http);  padding-left: 10px; }
+    .value.https { border-left: 4px solid var(--https); padding-left: 10px; }
+
+    /* 연결 상태 배지 */
+    .badge.ok {color:#0a8a2a; border-color: #0a8a2a; }
+    .badge.err { color: #d43030; border-color: #d43030; }
+
+    /* 그래프는 카드보다 넓게: 화면이 넓으면 2개 나란히 */
+    .charts { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+
+
+</style>
+<script src="/chart.umd.min.js"></script>
+</head>
+
+<body>
+    <header>
+        <h1>mini-http-server</h1>
+        <span class="badge" id="status">연결 중...</span>
+        <span class="badge" id="uptime">-</span>
+    </header>
+
+    <h2>트래픽</h2>
+    <section class="grid">
+        <div class="card">
+            <div class="label">초당 HTTP 요청</div>
+            <div class="value http" id="http-rps">-</div>
+        </div>
+        <div class="card">
+            <div class="label">초당 HTTPS 요청</div>
+            <div class="value https" id="https-rps">-</div>
+        </div>
+        <div class="card">
+            <div class="label">HTTPS 요청 누적</div>
+            <div class="value" id="https-total">-</div>
+        </div>
+    </section>
+    
+
+    <h2>TLS</h2>
+    <section class="grid">
+        <div class="card">
+            <div class="label">초당 핸드셰이크</div>
+            <div class="value https" id="handshake">-</div>
+        </div>
+        <div class="card">
+            <div class="label">핸드셰이크 실패 (누적)</div>
+            <div class="value" id="handshake-fail">-</div>
+        </div>
+        <div class="card">
+            <div class="label">현재 HTTPS 연결</div>
+            <div class="value" id="active-https">-</div>
+        </div>
+        <div class="card">
+            <div class="label">요청 대비 핸드셰이크</div>
+            <div class="value https" id="hs-ratio">-</div>
+        </div>
+    </section>
+    <h2>실시간 그래프 (최근 60초)</h2>
+    <section class="grid charts">
+        <div class="card">
+            <div class="label">초당 요청 수</div>
+            <canvas id="rps-chart" height="160"></canvas>
+        </div>
+        <div class="card">
+            <div class="label">초당 핸드셰이크</div>
+            <canvas id="hs-chart" height="160"></canvas>
+        </div>
+    </section>
+   
+    <h2>서버 자원</h2>
+    <section class="grid">
+        <div class="card">
+            <div class="label">세션 풀 사용</div>
+            <div class="value"><span id="pool">-</span><span class="unit"> / 1024</span></div>
+        </div>
+        <div class="card">
+            <div class="label">파일 캐시 항목</div>
+            <div class="value" id="file-cache">-</div>
+        </div>
+    </section>
+
+    
+    <script>
+        let prev=null; //직전 응답(처음엔 비어 있음)
+        const MAX_POINTS=60;
+
+        const rpsChart=new Chart(document.getElementById("rps-chart"),
+        {
+            type:"line",
+            data: {
+                labels:[],
+                datasets:[
+                    {label:"HTTP", data: [], borderColor: "#257de0", borderWidth:2, pointRadius:0, tension:0.2},
+                    { label: "HTTPS", data: [], borderColor: "#f47230", borderWidth: 2, pointRadius: 0, tension: 0.2 },
+                ],
+            },
+            options: {
+                animation:false,
+                scales:{y:{beginAtZero:true}},
+            },
+        });
+
+        const hsChart=new Chart(document.getElementById("hs-chart"),
+        {
+            type:"line",
+            data: {
+                labels:[],
+                datasets:[
+                    { label: "HTTPS", data: [], borderColor: "#f47230", borderWidth: 2, pointRadius: 0, tension: 0.2 },
+                ],
+            },
+            options: {
+                animation:false,
+                scales:{y:{beginAtZero:true}},
+            },
+        });
+        async function poll(){
+            const status=document.getElementById("status");
+            try {
+                const res=await fetch("/stat", {cache:"no-store"});
+                const s=await res.json(); // 1.이번에 받은 JSON
+
+                // 현재값
+                document.getElementById("https-total").textContent=s.requests.https.toLocaleString();
+                document.getElementById("active-https").textContent=s.connections.active_https;
+                document.getElementById("pool").textContent=s.session_pool.in_use;
+                document.getElementById("handshake-fail").textContent=s.tls.handshake_fail;
+                document.getElementById("file-cache").textContent=s.file_cache.entries;
+
+                // 누적 값의 차이/경과 시간=초당 값
+                if(prev){  // 2.직전 것과 비교
+                    const dt=s.uptime_sec-prev.uptime_sec;
+
+                    const httpRps=(s.requests.http-prev.requests.http)/dt;
+                    document.getElementById("http-rps").textContent=Math.round(httpRps).toLocaleString();
+
+                    const httpsRps=(s.requests.https-prev.requests.https)/dt;
+                    document.getElementById("https-rps").textContent=Math.round(httpsRps).toLocaleString();
+
+                    const hs=(s.tls.handshake_ok-prev.tls.handshake_ok)/dt;
+                    document.getElementById("handshake").textContent=Math.round(hs).toLocaleString();
+
+                    const ratio=httpsRps>0 ? hs/httpsRps*100 : 0;
+                    document.getElementById("hs-ratio").textContent=ratio.toFixed(1)+"%";
+
+                    // 요청 그래프
+                    const now=new Date().toLocaleTimeString("ko-KR", {hour12:false});
+                    rpsChart.data.labels.push(now);
+                    rpsChart.data.datasets[0].data.push(Math.round(httpRps));
+                    rpsChart.data.datasets[1].data.push(Math.round(httpsRps));
+                    if(rpsChart.data.labels.length>MAX_POINTS){
+                        rpsChart.data.labels.shift();
+                        rpsChart.data.datasets[0].data.shift();
+                        rpsChart.data.datasets[1].data.shift();
+                    }
+                    rpsChart.update();
+
+                    // 핸드셰이크 그래프
+                    hsChart.data.labels.push(now);
+                    hsChart.data.datasets[0].data.push(Math.round(hs));
+                    if(hsChart.data.labels.length>MAX_POINTS){
+                        hsChart.data.labels.shift();
+                        hsChart.data.datasets[0].data.shift();
+                    }
+                    hsChart.update();
+                }
+                prev=s; // 3.이번 응답을 저장
+
+                // 상태 배지: 성공
+                status.textContent="● 연결됨";
+                status.className="badge ok";
+                const up=Math.floor(s.uptime_sec);
+                document.getElementById("uptime").textContent=
+                    `가동 ${Math.floor(up/3600)}시간 ${Math.floor(up/60)%60}분 ${up%60}초`;
+            } catch (e) {
+                // 서버가 꺼졌거나 응답이 이상할 때
+                status.textContent="● 서버 응답 없음";
+                status.className="badge err";
+                console.error(e);
+            }
+        }
+
+        poll();
+        setInterval(poll, 1000);
+        </script>
+    </body>
+</html>

@@ -7,3 +7,4 @@ www/*.bin
 www/testdir/
 key.pem
 tls_test
+cert.pem

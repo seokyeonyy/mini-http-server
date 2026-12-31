@@ -27,6 +27,7 @@ Linux epoll 기반 **HTTP/1.1 웹 서버**에 **OpenSSL non-blocking TLS(HTTPS)*
 | 관측 | `/stat` JSON (연결, 핸드셰이크, 요청, 전송량, 풀, 캐시), 실시간 대시보드 |
 
 ## 구조
+![mini-http-server 구조](docs/architecture.png)
 
 ```
                          +----------------- epoll (edge-triggered) ------------------+

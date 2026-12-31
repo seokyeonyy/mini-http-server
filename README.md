@@ -179,6 +179,45 @@ TLS 레코드 하나가 `read_buf` 남은 공간보다 크면, 다음 요청 일
   (`bench_results/tls_1219_1629.md` → `tls_1219_1658.md`, RSA 인증서 기준)
 - 확인: `python3 scripts/keepalive_latency.py https`
 
+
+## 보안 진단
+
+구현한 HTTPS 서버를 보안 관점에서 점검했다.
+
+### 1. TLS 설정 (nmap ssl-enum-ciphers)
+
+    nmap --script ssl-enum-ciphers -p 8443 127.0.0.1
+
+| 항목 | 결과 |
+|---|---|
+| 프로토콜 | TLS 1.3 |
+| 암호 스위트 | AES-256-GCM / ChaCha20-Poly1305 / AES-128-GCM (모두 A) |
+| 키 교환 | X25519 (전방향 비밀성) |
+| cipher preference | server (서버가 우선순위 통제) |
+| least strength | **A** |
+
+구버전 프로토콜(SSLv3, TLS 1.0/1.1)과 취약 암호(RC4, 3DES)가
+노출되지 않음을 확인했다.
+
+### 2. 경로 순회(Path Traversal)
+
+    curl -k --path-as-is "https://localhost:8443/../../etc/passwd"
+    curl -k "https://localhost:8443/..%2f..%2fetc%2fpasswd"
+
+| 페이로드 | 결과 |
+|---|---|
+| 원시 경로 (`../`, --path-as-is) | **403 Forbidden** |
+| URL 인코딩 (`..%2f`) | **403 Forbidden** |
+
+curl이 클라이언트에서 `../` 를 정규화하므로, 원시 페이로드 검증에는
+`--path-as-is` 로 정규화를 막고 서버에 그대로 전달해야 함을 확인했다.
+두 방식 모두 문서 루트(`www/`) 밖 접근이 차단됨을 확인했다.
+
+### 식별된 보안 한계
+
+- `/stat` 이 인증 없이 서버 내부 상태를 노출 (로컬 데모용) → 내부망 전용 또는 인증 필요
+- HTTP 파서가 직접 구현이므로 추가 퍼징(ASan 연계)으로 메모리 안전성 검증 예정
+
 ## 디렉터리
 
 ```

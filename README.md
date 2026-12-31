@@ -1,13 +1,14 @@
 # mini-http-server
 
 Linux epoll 기반 **HTTP/1.1 웹 서버**에 **OpenSSL non-blocking TLS(HTTPS)** 를 붙이고,
-그 비용을 직접 측정·분석한 C++ 개인 프로젝트입니다.
+그 비용을 직접 측정·분석한 C++ 개인 프로젝트입니다. 서버를 직접 구현한 만큼, 성능뿐 아니라 TLS 설정과 기본적인 웹 취약점(경로 순회 등) 측면에서 안전하게 동작하는지도 직접 점검하는 것을 목표로 한다.
 
 - 싱글 스레드 edge-triggered epoll 이벤트 루프
 - HTTP(8080)와 HTTPS(8443)를 한 이벤트 루프에서 동시에 처리 (TLS 1.3 / 1.2)
 - 세션 메모리풀, `sendfile` zero-copy 전송, 파일 캐시
 - 서버 통계 `/stat` API와 실시간 대시보드
 - HTTP vs HTTPS 벤치마크와 성능 버그 분석
+- 직접 구현한 서버의 TLS 설정·웹 취약점 보안 진단 (nmap, 경로 순회)
 
 > kTLS(커널 TLS)는 사용하지 않습니다. 사용자 공간에서 OpenSSL 을 non-blocking 으로 연동하는 것까지가 이번 범위이며,
 > 그 비용을 측정해 kTLS 도입 효과를 비교할 기준점을 만드는 것이 목표입니다.

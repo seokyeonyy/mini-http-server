@@ -196,8 +196,10 @@ TLS 레코드 하나가 `read_buf` 남은 공간보다 크면, 다음 요청 일
 | cipher preference | server (서버가 우선순위 통제) |
 | least strength | **A** |
 
+![TLS 설정 스캔 결과](docs/security/nmap_tls.png)
 구버전 프로토콜(SSLv3, TLS 1.0/1.1)과 취약 암호(RC4, 3DES)가
 노출되지 않음을 확인했다.
+
 
 ### 2. 경로 순회(Path Traversal)
 
@@ -209,6 +211,7 @@ TLS 레코드 하나가 `read_buf` 남은 공간보다 크면, 다음 요청 일
 | 원시 경로 (`../`, --path-as-is) | **403 Forbidden** |
 | URL 인코딩 (`..%2f`) | **403 Forbidden** |
 
+![경로 순회 403 차단](docs/security/path_traversal.png)
 curl이 클라이언트에서 `../` 를 정규화하므로, 원시 페이로드 검증에는
 `--path-as-is` 로 정규화를 막고 서버에 그대로 전달해야 함을 확인했다.
 두 방식 모두 문서 루트(`www/`) 밖 접근이 차단됨을 확인했다.
